@@ -92,6 +92,24 @@ def _clean_item(x: Any) -> dict[str, Any] | None:
             "chains": [c for c in x.get("chains") or [] if c in CHAINS] if isinstance(x.get("chains"), list) else []}
 
 
+def _bounded(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The own list within its bounds, in its order: an open line is never dropped to make room for ticked ones.
+    Of the ticked lines the newest MAX_ITEMS stay (new lines go to the end of the list)."""
+    extra_done = sum(1 for i in items if i["done"]) - MAX_ITEMS
+    out, opened = [], 0
+    for i in items:
+        if i["done"]:
+            if extra_done > 0:
+                extra_done -= 1
+                continue
+        elif opened >= MAX_ITEMS * 2:      # async_add stops at MAX_ITEMS open lines; un-ticking can pass it
+            continue
+        else:
+            opened += 1
+        out.append(i)
+    return out
+
+
 class ShoppingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """``data`` = {"result": the site's last comparison (checked) or None}."""
 
@@ -118,12 +136,13 @@ class ShoppingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # ---- storage -------------------------------------------------------------------------------------
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
-        self.items = [i for i in (_clean_item(x) for x in data.get("items") or []) if i][:MAX_ITEMS * 2]
+        self.items = _bounded([i for i in (_clean_item(x) for x in data.get("items") or []) if i])
         self.choices = {k[:MAX_KEY]: {c: v for c, v in picks.items() if c in CHAINS and isinstance(v, int) and v >= 0}
                         for k, picks in (data.get("choices") or {}).items() if isinstance(picks, dict)}
         self.products = {k: p for k, p in ((t, clean_product(p)) for t, p in (data.get("products") or {}).items()) if p}
 
     async def _save(self) -> None:
+        self.items = _bounded(self.items)
         await self._store.async_save({"items": self.items, "choices": self.choices, "products": self.products})
 
     @callback
