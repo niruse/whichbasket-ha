@@ -260,7 +260,7 @@ async def test_an_entry_from_a_newer_version_is_not_touched(hass, site):
 
 def test_the_version_is_bumped():
     manifest = json.loads((Path(__file__).parent.parent / "custom_components" / DOMAIN / "manifest.json").read_text())
-    assert manifest["version"] == VERSION == "0.2.1"
+    assert manifest["version"] == VERSION == "0.2.2"
     assert manifest["documentation"] == f"{DEFAULT_SITE}/home-assistant"
     assert ShoppingCompareWebFlow.VERSION == 1 and ShoppingCompareWebFlow.MINOR_VERSION == 2
     assert OLD_SITE in OLD_SITES and DEFAULT_SITE == "https://whichbasket.com"
