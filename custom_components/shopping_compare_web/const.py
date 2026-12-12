@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 DOMAIN = "shopping_compare_web"
-VERSION = "0.2.1"
+VERSION = "0.2.2"
 DEFAULT_SITE = "https://whichbasket.com"
 # the site's old address, switched off later: saved entries move to DEFAULT_SITE
 OLD_SITES = ("https://shopping-compare.onrender.com", "http://shopping-compare.onrender.com")
