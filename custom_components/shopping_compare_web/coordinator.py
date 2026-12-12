@@ -50,6 +50,7 @@ PARTIAL_RETRIES = 5            # a big list is matched over a few comparisons (t
 PARTIAL_WAIT = 20
 _QTY_AFTER = re.compile(r"^(.*?)\s*[×xX*]\s*(\d+(?:\.\d+)?)\s*$")       # "חלב ×2", "milk x2"
 _QTY_BEFORE = re.compile(r"^(\d+(?:\.\d+)?)\s+(\S.*)$")                 # "2 חלב" (not "2 ליטר חלב")
+_QTY_ONLY = re.compile(r"^\s*[×x*]\s*(\d+(?:\.\d+)?)$")                 # what follows a name: " ×2"
 _SIZE_WORDS = {"ליטר", "ליטרים", "גרם", "גר", "קג", 'ק"ג', "קילו", "מל", 'מ"ל', "l", "kg", "g", "ml", "liter", "litre"}
 
 
@@ -78,6 +79,19 @@ def summary(name: str, qty: float) -> str:
 
 def _norm(text: str) -> str:
     return " ".join(str(text or "").split()).casefold()
+
+
+def qty_of(text: str, name: str) -> float | None:
+    """How many of ``name`` the text asks for, when the text is that very name ("בירה 6*330" is one of it) or the
+    name with a quantity after it ("בירה 6*330 ×2"); None when it is some other text. A product's own name is never
+    read for a quantity: pack names end like "6*330" and start like "7 אפ"."""
+    t, n = _norm(text), _norm(name)
+    if not n or not t.startswith(n):
+        return None
+    if t == n:
+        return 1.0
+    m = _QTY_ONLY.match(t[len(n):])
+    return _qty(m.group(1)) if m else None
 
 
 def _clean_item(x: Any) -> dict[str, Any] | None:
@@ -181,16 +195,29 @@ class ShoppingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         for it in items[:MAX_ITEMS]:
             if not isinstance(it, dict) or not isinstance(it.get("summary"), str):
                 continue
-            name, qty = parse_summary(it["summary"])
+            name, qty, prod = self._followed_product(it["summary"])
             if not name:
                 continue
-            prod = self.products.get(_norm(name))
             out.append({"uid": str(it.get("uid") or "")[:80], "key": prod["key"] if prod else f"t:{name}"[:MAX_KEY],
                         "name": prod["name"] if prod else name, "name_en": prod["name_en"] if prod else "",
                         "name_ru": prod["name_ru"] if prod else "", "qty": qty,
                         "weighted": bool(prod and prod["weighted"]), "chains": prod["chains"] if prod else [],
                         "text": name, "done": False})
         self.followed = out
+
+    def _followed_product(self, text: str) -> tuple[str, float, dict[str, Any] | None]:
+        """A followed list's item as (name, how many, the product chosen for that name). The whole text is tried as
+        a product's name first, then the text without a quantity after it, and only then is it read for a quantity:
+        a pack's name ("בירה 6*330", "7 אפ 1.5 ליטר") looks like one."""
+        whole = " ".join(str(text or "").split())[:MAX_NAME]
+        prod = self.products.get(_norm(whole))
+        if prod:
+            return whole, 1.0, prod
+        m = _QTY_AFTER.match(whole)
+        if m and (prod := self.products.get(_norm(m.group(1)))):
+            return m.group(1), _qty(m.group(2)), prod
+        name, qty = parse_summary(whole)
+        return name, qty, self.products.get(_norm(name))
 
     def lines(self) -> list[dict[str, Any]]:
         """The open lines, one per product (the same product twice adds up)."""
@@ -272,13 +299,19 @@ class ShoppingCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         line = next((i for i in self.items if i["uid"] == uid), None)
         if line is None:
             raise HomeAssistantError("not on the list")
-        if text is not None:
-            name, qty = parse_summary(text)
-            if name and _norm(name) != _norm(line["name"]):
-                # renamed by hand: now the text is the line (the site matches it by name)
-                line.update({"key": f"t:{name}"[:MAX_KEY], "name": name, "name_en": "", "name_ru": "", "chains": [],
-                             "weighted": False})
-            line["qty"] = qty
+        # Home Assistant sends the text with every change, a tick included: text that is still the line's own
+        # (as the list shows it, or with another quantity after the name) keeps the product it stands for
+        if text is not None and _norm(text) != _norm(summary(line["name"], line["qty"])):
+            same = qty_of(text, line["name"])
+            if same is not None:
+                line["qty"] = same
+            else:
+                name, qty = parse_summary(text)
+                if name and _norm(name) != _norm(line["name"]):
+                    # renamed by hand: now the text is the line (the site matches it by name)
+                    line.update({"key": f"t:{name}"[:MAX_KEY], "name": name, "name_en": "", "name_ru": "",
+                                 "chains": [], "weighted": False})
+                line["qty"] = qty
         if done is not None:
             line["done"] = done
         await self._save()
