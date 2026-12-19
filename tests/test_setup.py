@@ -169,14 +169,21 @@ async def test_an_open_card_follows_the_options_after_they_are_saved(hass, entry
     hass.config_entries.async_update_entry(entry, options={"branches": [200005]})
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.LOADED and entry.runtime_data is not before
-    await entry.runtime_data.async_add({"key": "b:7290000000017", "name": "חלב 3% 1 ליטר", "chains": ["rami_levy"]}, 1)
-    await compared(hass)
-
     await ws.send_json({"id": 2, "type": "ping"})  # everything before the pong was sent before now
     events = []
     while (reply := await ws.receive_json())["type"] != "pong":
         events.append(reply["event"])
     assert events, "the card heard nothing after the reload"
+    assert [b["id"] for b in events[-1]["branches"]] == [200005], "saving alone is enough, with nothing added"
+
+    await entry.runtime_data.async_add({"key": "b:7290000000017", "name": "חלב 3% 1 ליטר", "chains": ["rami_levy"]}, 1)
+    await compared(hass)
+
+    await ws.send_json({"id": 3, "type": "ping"})
+    events = []
+    while (reply := await ws.receive_json())["type"] != "pong":
+        events.append(reply["event"])
+    assert events, "the card heard nothing after the line was added"
     assert [b["id"] for b in events[-1]["branches"]] == [200005]
     assert [ln["key"] for ln in events[-1]["lines"]] == ["b:7290000000017"]
 
@@ -184,7 +191,7 @@ async def test_an_open_card_follows_the_options_after_they_are_saved(hass, entry
     assert await hass.config_entries.async_unload(entry.entry_id)
     before.changed()
     await hass.async_block_till_done()
-    await ws.send_json({"id": 3, "type": "ping"})
+    await ws.send_json({"id": 4, "type": "ping"})
     assert (await ws.receive_json())["type"] == "pong"
 
 
