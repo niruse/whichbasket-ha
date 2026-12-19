@@ -6,6 +6,7 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -76,17 +77,21 @@ def async_register(hass: HomeAssistant) -> None:
 @websocket_api.async_response
 async def ws_subscribe(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     try:
-        coordinator = _coordinator(hass, msg.get("entry_id"))
+        entry_id = _coordinator(hass, msg.get("entry_id")).entry.entry_id
     except HomeAssistantError as err:
         connection.send_error(msg["id"], "not_set_up", str(err))
         return
 
     @callback
     def push() -> None:
-        connection.send_message(websocket_api.event_message(msg["id"], coordinator.snapshot()))
+        # looked up each time: saving the options reloads the entry, with a new coordinator. Its first
+        # comparison can end while the entry is still being set up, and that push is the one the card waits for
+        entry = hass.config_entries.async_get_entry(entry_id)
+        if entry is None or entry.state not in (ConfigEntryState.LOADED, ConfigEntryState.SETUP_IN_PROGRESS):
+            return  # unloaded: the next set-up says what there is
+        connection.send_message(websocket_api.event_message(msg["id"], entry.runtime_data.snapshot()))
 
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
-        hass, f"{SIGNAL_UPDATED}_{coordinator.entry.entry_id}", push)
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, f"{SIGNAL_UPDATED}_{entry_id}", push)
     connection.send_result(msg["id"])
     push()
 
