@@ -76,17 +76,21 @@ def async_register(hass: HomeAssistant) -> None:
 @websocket_api.async_response
 async def ws_subscribe(hass: HomeAssistant, connection, msg: dict[str, Any]) -> None:
     try:
-        coordinator = _coordinator(hass, msg.get("entry_id"))
+        entry_id = _coordinator(hass, msg.get("entry_id")).entry.entry_id
     except HomeAssistantError as err:
         connection.send_error(msg["id"], "not_set_up", str(err))
         return
 
     @callback
     def push() -> None:
+        # looked up each time: saving the options reloads the entry, with a new coordinator
+        try:
+            coordinator = _coordinator(hass, entry_id)
+        except HomeAssistantError:
+            return  # being unloaded: the next set-up says what there is
         connection.send_message(websocket_api.event_message(msg["id"], coordinator.snapshot()))
 
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
-        hass, f"{SIGNAL_UPDATED}_{coordinator.entry.entry_id}", push)
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, f"{SIGNAL_UPDATED}_{entry_id}", push)
     connection.send_result(msg["id"])
     push()
 
